@@ -1,0 +1,82 @@
+import { NextResponse } from 'next/server'
+import { auth } from '@/lib/auth/auth'
+import prisma from '@/lib/db/prisma'
+
+export async function GET(request: Request) {
+  try {
+    const session = await auth()
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const { searchParams } = new URL(request.url)
+    const page = parseInt(searchParams.get('page') || '1')
+    const limit = parseInt(searchParams.get('limit') || '20')
+    const skip = (page - 1) * limit
+
+    // Get all shared links created by the user
+    const [sharedLinks, totalCount] = await Promise.all([
+      prisma.sharedLink.findMany({
+        where: {
+          file: {
+            ownerId: session.user.id,
+          },
+          isActive: true,
+        },
+        include: {
+          file: {
+            select: {
+              id: true,
+              name: true,
+              size: true,
+              mimeType: true,
+              createdAt: true,
+            },
+          },
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+        skip,
+        take: limit,
+      }),
+      prisma.sharedLink.count({
+        where: {
+          file: {
+            ownerId: session.user.id,
+          },
+          isActive: true,
+        },
+      }),
+    ])
+
+    // Format the response
+    const formattedLinks = sharedLinks.map((link) => ({
+      id: link.id,
+      token: link.token,
+      shareUrl: `${process.env.NEXTAUTH_URL || 'http://localhost:3000'}/share/${link.token}`,
+      file: link.file,
+      createdAt: link.createdAt,
+      expiresAt: link.expiresAt,
+      permission: link.permission,
+      maxDownloads: link.maxDownloads,
+      downloads: link.downloads,
+      views: link.views,
+      isProtected: !!link.passwordHash,
+      notes: link.notes,
+    }))
+
+    return NextResponse.json({
+      sharedLinks: formattedLinks,
+      totalCount,
+      currentPage: page,
+      totalPages: Math.ceil(totalCount / limit),
+    })
+  } catch (error) {
+    console.error('Get shared links error:', error)
+    return NextResponse.json(
+      { error: 'Failed to load shared links' },
+      { status: 500 }
+    )
+  }
+}

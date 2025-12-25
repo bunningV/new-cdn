@@ -1,0 +1,85 @@
+import { NextRequest } from "next/server"
+import { auth } from "@/lib/auth/auth"
+import prisma from "@/lib/db/prisma"
+import { errorResponse, successResponse } from "@/lib/api/api-utils"
+import { isAdmin } from "@/lib/utils/admin-access"
+
+export async function PATCH(
+  request: NextRequest,
+  { params }: { params: Promise<{ key: string }> }
+) {
+  try {
+    const { key } = await params
+    const session = await auth()
+
+    if (!session || !session.user || !(await isAdmin(session.user.id))) {
+      return errorResponse("Unauthorized - Admin permissions required", 403)
+    }
+
+    const body = await request.json()
+    const { value, description, isPublic } = body
+
+    const updateData: any = { updatedBy: session.user.id }
+    if (value !== undefined) updateData.value = value
+    if (description !== undefined) updateData.description = description
+    if (isPublic !== undefined) updateData.isPublic = isPublic
+
+    const setting = await prisma.systemSettings.update({
+      where: { key },
+      data: updateData,
+    })
+
+    // Log the action
+    await prisma.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: "SYSTEM_SETTING_UPDATED",
+        targetType: "SystemSettings",
+        targetId: setting.id,
+        payload: { key, updates: updateData },
+      },
+    })
+
+    return successResponse({
+      message: "System setting updated successfully",
+      setting,
+    })
+  } catch (error) {
+    console.error("Update system setting error:", error)
+    return errorResponse("Error updating system setting", 500)
+  }
+}
+
+export async function DELETE(
+  request: NextRequest,
+  { params }: { params: Promise<{ key: string }> }
+) {
+  try {
+    const { key } = await params
+    const session = await auth()
+
+    if (!session || !session.user || !(await isAdmin(session.user.id))) {
+      return errorResponse("Unauthorized - Admin permissions required", 403)
+    }
+
+    const setting = await prisma.systemSettings.findUnique({
+      where: { key },
+    })
+
+    // Log the action
+    await prisma.auditLog.create({
+      data: {
+        actorId: session.user.id,
+        action: "SYSTEM_SETTING_DELETED",
+        targetType: "SystemSettings",
+        targetId: key,
+        payload: { key },
+      },
+    })
+
+    return successResponse({ message: "System setting deleted successfully" })
+  } catch (error) {
+    console.error("Delete system setting error:", error)
+    return errorResponse("Error deleting system setting", 500)
+  }
+}
